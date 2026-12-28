@@ -15,8 +15,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # The read timeout must cover model loading, which can take 20 seconds.
-        timeout = httpx.Timeout(settings.generation_timeout_s, connect=5)
+        # The chat router limits the total time, so only connecting is limited here.
+        timeout = httpx.Timeout(None, connect=5)
         async with httpx.AsyncClient(
             base_url=settings.ollama_base_url, timeout=timeout
         ) as client:

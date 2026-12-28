@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 
 def test_healthz_does_not_need_ollama(client):
@@ -23,8 +24,17 @@ def test_readyz_when_model_is_missing(client, ollama):
     assert response.json()["error"]["code"] == "backend_unavailable"
 
 
-def test_readyz_when_ollama_is_down(client, ollama):
-    ollama.get("/api/tags").mock(side_effect=httpx.ConnectError)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"side_effect": httpx.ConnectError},
+        {"side_effect": httpx.ReadTimeout},
+        {"return_value": httpx.Response(500)},
+    ],
+    ids=["down", "timeout", "http-500"],
+)
+def test_readyz_when_ollama_fails(client, ollama, failure):
+    ollama.get("/api/tags").mock(**failure)
 
     response = client.get("/readyz")
 

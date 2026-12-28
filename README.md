@@ -2,7 +2,7 @@
 
 A self-hosted, OpenAI-compatible chat API that serves a local Large Language Model (LLM) from a single consumer GPU.
 
-> **Status: early development.** The inference baseline (M1) and a minimal non-streaming API (M2) are complete. Streaming, API keys, and queueing are planned; see the [roadmap](#roadmap) for progress.
+> **Status: early development.** The inference baseline (M1), a minimal API (M2), and streaming (M3) are complete. API keys and queueing are planned; see the [roadmap](#roadmap) for progress.
 
 ## Overview
 
@@ -75,7 +75,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 - [x] **[M1: Inference baseline](#m1-inference-baseline).** Run Ollama on the GPU, benchmark candidate models, and select one
 - [x] **[M2: Minimal API](#m2-minimal-api).** Non-streaming completions, health checks, error format, and tests
-- [ ] **M3: Streaming.** SSE output, cancellation on client disconnect, and generation timeouts
+- [x] **[M3: Streaming](#m3-streaming).** SSE output, cancellation on client disconnect, and generation timeouts
 - [ ] **M4: Protection.** API keys, concurrency and queue limits, and JSON logging
 - [ ] **M5: Deployment and operations.** Non-root image, CI, metrics, and a troubleshooting guide
 
@@ -202,7 +202,7 @@ curl http://127.0.0.1:8000/readyz
 |---|---|---|
 | `model` | `chat-default` | Required |
 | `messages` | 1 to 50 messages with the role `system`, `user`, or `assistant`; at most 6,000 characters in total | Required |
-| `stream` | `false` only, until M3 | `false` |
+| `stream` | `true` or `false`; see [M3](#m3-streaming) | `false` |
 | `max_tokens` | 1 to 2048 | 512 |
 | `temperature` | 0 to 2 | 0.7 |
 | `top_p` | Greater than 0, at most 1 | 0.95 |
@@ -220,8 +220,9 @@ Every error uses the same format:
 | 404 | `model_not_found` | The model alias is unknown |
 | 413 | `input_too_long` | The messages exceed the character limit |
 | 422 | `invalid_request` | A field is missing, unknown, or out of range |
-| 502 | `backend_error` | Ollama returned an error or did not respond in time |
-| 503 | `backend_unavailable` | Ollama is unreachable or the model is not downloaded |
+| 502 | `backend_error` | Ollama returned an error or an unusable response |
+| 503 | `backend_unavailable` | Ollama is unreachable, or `/readyz` found that the service is not ready |
+| 504 | `generation_timeout` | Generation exceeded the time limit |
 
 ### Design
 
@@ -239,3 +240,54 @@ uv sync
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
+
+## M3: Streaming
+
+**Goal:** deliver the reply piece by piece as it is generated, and stop using the GPU when the client leaves.
+
+### Usage
+
+Set `stream` to `true`. The `-N` option stops curl from buffering the output:
+
+```bash
+curl -N http://127.0.0.1:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "chat-default", "stream": true, "messages": [{"role": "user", "content": "What is ACID?"}]}'
+```
+
+The OpenAI Python SDK works by changing `base_url`. The SDK requires a key, but the API ignores it until M4:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+stream = client.chat.completions.create(
+    model="chat-default",
+    messages=[{"role": "user", "content": "What is ACID?"}],
+    stream=True,
+)
+for chunk in stream:
+    print(chunk.choices[0].delta.content or "", end="", flush=True)
+```
+
+### Response format
+
+The response uses Server-Sent Events (SSE). Each event is one `data:` line followed by a blank line, and `[DONE]` marks a complete reply:
+
+```text
+data: {"id":"chatcmpl-...","object":"chat.completion.chunk",...,"choices":[{"index":0,"delta":{"content":"ACID"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-...","object":"chat.completion.chunk",...,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+```
+
+### Design
+
+- **Format conversion.** Ollama streams one JSON object per line (NDJSON). [`app/backends/ollama.py`](app/backends/ollama.py) parses it, and [`app/streaming.py`](app/streaming.py) formats the pieces as SSE.
+- **Errors before the first piece** still have a proper HTTP status, because the API waits for the first piece before sending status 200.
+- **Errors after the first piece** are sent as a `data: {"error": ...}` event, since the status can no longer change. The stream then ends without `[DONE]`.
+- **Time limit.** `GENERATION_TIMEOUT_S` limits the whole request, including model loading. The default is 120 seconds.
+- **Cancellation.** When the client disconnects, the API closes its connection to Ollama, which stops generating. In a test on the GTX 1080 Ti, GPU utilization fell from about 90% to 0% within about one second.
+
+**Limitations:** a disconnect is detected only after the first piece has been generated. Non-streaming requests are not cancelled on disconnect; they run until they finish or reach the time limit.

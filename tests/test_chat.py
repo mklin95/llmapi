@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import httpx
@@ -90,10 +91,6 @@ def test_input_length_limit(client, ollama):
     assert_error(client.post(URL, json=body("字" * 6001)), 413, "input_too_long")
 
 
-def test_streaming_is_rejected(client):
-    assert_error(client.post(URL, json=body(stream=True)), 422, "invalid_request")
-
-
 def test_invalid_request_does_not_echo_input(client):
     response = client.post(URL, json={"messages": "private text"})
 
@@ -126,10 +123,20 @@ def test_backend_error(client, ollama, reply):
     assert "secret detail" not in response.text
 
 
-def test_backend_read_timeout(client, ollama):
-    ollama.post("/api/chat").mock(side_effect=httpx.ReadTimeout)
+def test_dropped_connection(client, ollama):
+    ollama.post("/api/chat").mock(side_effect=httpx.ReadError)
 
     assert_error(client.post(URL, json=body()), 502, "backend_error")
+
+
+def test_generation_timeout(client, ollama):
+    async def never_reply(request):
+        await asyncio.sleep(30)
+
+    ollama.post("/api/chat").mock(side_effect=never_reply)
+    client.app.state.settings.generation_timeout_s = 0.05
+
+    assert_error(client.post(URL, json=body()), 504, "generation_timeout")
 
 
 @pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
