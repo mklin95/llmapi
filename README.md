@@ -2,7 +2,7 @@
 
 A self-hosted, OpenAI-compatible chat API that serves a local Large Language Model (LLM) from a single consumer GPU.
 
-> **Status: early development.** The inference baseline (M1) is complete, but the API has not been implemented yet. Except for M1, this README describes the intended design; see the [roadmap](#roadmap) for progress.
+> **Status: early development.** The inference baseline (M1) and a minimal non-streaming API (M2) are complete. Streaming, API keys, and queueing are planned; see the [roadmap](#roadmap) for progress.
 
 ## Overview
 
@@ -55,15 +55,16 @@ Ollama has no built-in API key authentication and exposes model management endpo
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `POST /v1/chat/completions` | Yes | Create a chat completion |
-| `GET /v1/models` | Yes | List available models |
+| `GET /v1/models` (planned) | Yes | List available models |
 | `GET /healthz` | No | Check that the API process is alive |
 | `GET /readyz` | No | Check that Ollama is reachable and the model is downloaded |
 
-Example request, once the service is implemented:
+API keys will be enforced from M4. Until then, all endpoints are unauthenticated, so keep the API bound to `127.0.0.1`.
+
+Example request:
 
 ```bash
 curl http://127.0.0.1:8000/v1/chat/completions \
-  -H "Authorization: Bearer $LLM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "chat-default", "messages": [{"role": "user", "content": "What is ACID?"}]}'
 ```
@@ -73,7 +74,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 ## Roadmap
 
 - [x] **[M1: Inference baseline](#m1-inference-baseline).** Run Ollama on the GPU, benchmark candidate models, and select one
-- [ ] **M2: Minimal API.** Non-streaming completions, health checks, error format, and tests
+- [x] **[M2: Minimal API](#m2-minimal-api).** Non-streaming completions, health checks, error format, and tests
 - [ ] **M3: Streaming.** SSE output, cancellation on client disconnect, and generation timeouts
 - [ ] **M4: Protection.** API keys, concurrency and queue limits, and JSON logging
 - [ ] **M5: Deployment and operations.** Non-root image, CI, metrics, and a troubleshooting guide
@@ -178,3 +179,63 @@ All models receive the same prompts at temperature 0, with a limit of 1,024 outp
 **Limitations:** the evaluation uses 20 simple questions and a single scorer. It is sufficient for choosing a default model for this project, but not for ranking the models in general.
 
 Raw data is available in [`eval/results/`](eval/results/).
+
+## M2: Minimal API
+
+**Goal:** serve non-streaming chat completions in the OpenAI format, with strict validation and predictable errors.
+
+### Running the API
+
+Create the model volume and download the default model first, as described in [M1](#running-the-experiment). Then start both services:
+
+```bash
+cp .env.example .env
+docker compose up -d --build --wait
+curl http://127.0.0.1:8000/readyz
+```
+
+`/readyz` returns 200 once Ollama is reachable and the model is downloaded. The first chat request can take about 20 seconds longer while the model loads into VRAM.
+
+### Request fields
+
+| Field | Accepted values | Default |
+|---|---|---|
+| `model` | `chat-default` | Required |
+| `messages` | 1 to 50 messages with the role `system`, `user`, or `assistant`; at most 6,000 characters in total | Required |
+| `stream` | `false` only, until M3 | `false` |
+| `max_tokens` | 1 to 2048 | 512 |
+| `temperature` | 0 to 2 | 0.7 |
+| `top_p` | Greater than 0, at most 1 | 0.95 |
+
+### Errors
+
+Every error uses the same format:
+
+```json
+{"error": {"type": "invalid_request_error", "code": "model_not_found", "message": "The requested model does not exist.", "request_id": "req_..."}}
+```
+
+| Status | Code | Cause |
+|---|---|---|
+| 404 | `model_not_found` | The model alias is unknown |
+| 413 | `input_too_long` | The messages exceed the character limit |
+| 422 | `invalid_request` | A field is missing, unknown, or out of range |
+| 502 | `backend_error` | Ollama returned an error or did not respond in time |
+| 503 | `backend_unavailable` | Ollama is unreachable or the model is not downloaded |
+
+### Design
+
+- **Replaceable backend.** Routers depend on the interface in [`app/backends/base.py`](app/backends/base.py), so another inference engine can be added without changing the API.
+- **Separate health checks.** `/healthz` reports only whether the API process is alive, because restarting the API cannot fix a stopped Ollama. `/readyz` reports whether requests can be served.
+- **Asynchronous calls.** The API waits for Ollama without blocking, so other requests are still answered during generation.
+- **Private by default.** Validation errors name the invalid field but do not repeat its value, and backend error details are logged rather than returned.
+
+### Development
+
+The tests simulate Ollama, so they need neither a GPU nor Docker.
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+```

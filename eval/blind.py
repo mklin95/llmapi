@@ -100,7 +100,7 @@ def score():
         print(item["prompt"])
         print("\nMust mention: " + "; ".join(item["must_mention"]))
         labels = [chr(ord("A") + i) for i in range(len(item["answers"]))]
-        for label, answer in zip(labels, item["answers"]):
+        for label, answer in zip(labels, item["answers"], strict=True):
             note = " (cut off at the token limit)" if answer["truncated"] else ""
             print(f"\n----- Answer {label}{note} -----\n{answer['text']}")
         print()
@@ -118,7 +118,7 @@ def reveal():
 
     totals = {}
     for item in items:
-        for answer, value in zip(item["answers"], scores[item["id"]]):
+        for answer, value in zip(item["answers"], scores[item["id"]], strict=True):
             by_category = totals.setdefault(answer["model"], {})
             by_category.setdefault(item["category"], []).append(value)
 
