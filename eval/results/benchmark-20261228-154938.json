@@ -1,0 +1,32 @@
+[
+  {
+    "model": "gemma4:e4b-it-qat",
+    "num_ctx": 8192,
+    "tokens_per_s": 63.0,
+    "first_token_s": 0.21,
+    "prompt_tokens": 401,
+    "load_s": 7.1,
+    "gpu_percent": 100,
+    "vram_mib": 4494
+  },
+  {
+    "model": "gemma4:12b-it-qat",
+    "num_ctx": 8192,
+    "tokens_per_s": 30.0,
+    "first_token_s": 0.93,
+    "prompt_tokens": 405,
+    "load_s": 7.2,
+    "gpu_percent": 100,
+    "vram_mib": 8180
+  },
+  {
+    "model": "granite3.3:8b",
+    "num_ctx": 8192,
+    "tokens_per_s": 39.7,
+    "first_token_s": 0.95,
+    "prompt_tokens": 620,
+    "load_s": 4.2,
+    "gpu_percent": 100,
+    "vram_mib": 6400
+  }
+]

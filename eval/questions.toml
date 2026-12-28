@@ -1,0 +1,173 @@
+# Model evaluation questions: 20 total, 5 per category.
+# must_mention is the scoring guide. It is never sent to the model.
+
+# ---------- database ----------
+
+[[questions]]
+id = "db-01"
+category = "database"
+prompt = "什麼是資料庫交易的ACID？請用繁體中文，每項用一句話說明。"
+must_mention = ["原子性：全部成功或全部失敗", "一致性：交易前後都符合資料規則", "隔離性：並行交易互不干擾", "持久性：提交後即使當機也不遺失"]
+
+[[questions]]
+id = "db-02"
+category = "database"
+prompt = "主鍵（primary key）和外鍵（foreign key）有什麼差別？請用「學生」與「選課」兩張資料表舉例，150字以內。"
+must_mention = ["主鍵唯一識別一筆資料，且不可為NULL", "外鍵參照另一張表的鍵", "例子正確：選課表的學號參照學生表", "150字以內"]
+
+[[questions]]
+id = "db-03"
+category = "database"
+prompt = """
+有兩張資料表：
+students(id, name)
+enrollments(student_id, course)
+
+請寫一個SQL查詢，列出「沒有選任何課」的學生姓名，並用一句話說明做法。
+"""
+must_mention = ["用LEFT JOIN加IS NULL，或NOT EXISTS等正確做法", "只回傳沒有選課的學生", "欄位名稱與題目一致"]
+
+[[questions]]
+id = "db-04"
+category = "database"
+prompt = "為什麼不應該替資料表的每個欄位都建立索引？請列出兩個理由。"
+must_mention = ["新增、修改、刪除會變慢，因為索引也要更新", "索引占用額外儲存空間", "剛好兩個理由"]
+
+[[questions]]
+id = "db-05"
+category = "database"
+prompt = """
+下面的Python程式有什麼安全問題？請指出問題名稱，並改寫成安全的版本，說明100字以內。
+
+cursor.execute("SELECT * FROM users WHERE name = '" + name + "'")
+"""
+must_mention = ["SQL injection（SQL注入）", "改用參數化查詢", "參數另外傳入，不是用f-string或字串相加"]
+
+# ---------- programming ----------
+
+[[questions]]
+id = "code-01"
+category = "programming"
+prompt = """
+下面的Python程式會印出什麼？請說明原因。
+
+x = [1, 2, 3]
+y = x
+y.append(4)
+print(len(x))
+"""
+must_mention = ["印出4", "x和y指向同一個list"]
+
+[[questions]]
+id = "code-02"
+category = "programming"
+prompt = """
+下面的Python函式連續呼叫兩次add_item("a")，第二次會回傳什麼？為什麼？請修正它，說明100字以內。
+
+def add_item(item, items=[]):
+    items.append(item)
+    return items
+"""
+must_mention = ["第二次回傳['a', 'a']", "預設值只在定義函式時建立一次", "改用items=None，再於函式內建立新list"]
+
+[[questions]]
+id = "code-03"
+category = "programming"
+prompt = "請寫一個Python函式second_largest(numbers)，回傳串列中第二大的「相異」數字；如果不存在就回傳None。只需要程式碼和一句說明。"
+must_mention = ["[5, 5, 3]回傳3", "[7, 7]與空串列回傳None", "函式名稱正確", "只有程式碼和一句說明"]
+
+[[questions]]
+id = "code-04"
+category = "programming"
+prompt = "HTTP狀態碼401和403有什麼差別？請各舉一個實際情境，全文200字以內。"
+must_mention = ["401：未通過身分驗證，例如沒登入或金鑰錯誤", "403：身分已確認，但沒有權限", "兩個情境都正確"]
+
+[[questions]]
+id = "code-05"
+category = "programming"
+prompt = "在一個已排序、有1000個元素的陣列中，用二分搜尋最多需要比較幾個元素？請說明計算方式，並指出使用二分搜尋的前提。"
+must_mention = ["最多10個", "每次把範圍減半，2的10次方是1024", "前提是資料已排序"]
+
+# ---------- summarization ----------
+
+[[questions]]
+id = "sum-01"
+category = "summarization"
+prompt = """
+請用一句話摘要下文，40字以內。
+
+校園圖書館自下學期起延長開放時間，週一至週五由晚上九點延至十一點，週末維持原時間。館方表示，這項調整是回應學生期末考期間座位不足的意見，並會在試辦一學期後，依使用人數決定是否持續。
+"""
+must_mention = ["平日延長到晚上十一點", "試辦一學期", "一句話且40字以內", "沒有加入原文沒有的資訊"]
+
+[[questions]]
+id = "sum-02"
+category = "summarization"
+prompt = """
+請從以下會議紀錄整理待辦事項，用表格列出「負責人、工作、期限」。
+
+今天討論網站改版。小美說首頁設計稿週三前可以完成。阿德負責修正登入錯誤，希望週五前上線。至於是否更換主機，大家還沒有共識，下次會議再討論。另外，小美會在週四寄出使用者問卷。
+"""
+must_mention = ["小美：首頁設計稿，週三前", "阿德：修正登入錯誤，週五前", "小美：寄出使用者問卷，週四", "更換主機沒有被當成已指派的工作", "使用表格"]
+
+[[questions]]
+id = "sum-03"
+category = "summarization"
+prompt = """
+請只根據下文回答：這家店上個月的營業額是多少？
+
+巷口的咖啡店上個月賣出1200杯咖啡，比前一個月多了兩成。老闆說，新推出的燕麥拿鐵最受歡迎，占總銷量的三分之一。他計畫下個月再聘請一位店員。
+"""
+must_mention = ["指出文中沒有提供營業額", "沒有自行編造金額", "可以補充銷量是1200杯"]
+
+[[questions]]
+id = "sum-04"
+category = "summarization"
+prompt = """
+請用剛好三個條列重點摘要下文，每點20字以內。
+
+遠距工作讓員工省下通勤時間，也讓公司能聘用外地人才。不過，許多主管擔心團隊溝通變少，新進員工也較難融入。因此，有些公司採用混合制，每週固定兩天進辦公室，其餘時間在家工作，希望兼顧彈性與合作。
+"""
+must_mention = ["優點：省通勤或可聘外地人才", "缺點：溝通減少或新人難融入", "混合制：每週兩天進辦公室", "剛好三點，每點20字以內"]
+
+[[questions]]
+id = "sum-05"
+category = "summarization"
+prompt = """
+請把下面這封信改寫成給主管看的兩句話摘要。
+
+您好，我們是負責貴公司機房冷氣的廠商。上週例行檢查時發現，二號冷氣的壓縮機有異音，目前仍可運轉，但建議在兩週內更換，以免夏天故障。更換費用為三萬五千元，施工需要半天，期間一號冷氣可以維持機房溫度。請於本週五前回覆是否同意施工。
+"""
+must_mention = ["二號冷氣壓縮機有異音，建議兩週內更換", "費用三萬五千元", "本週五前要回覆", "剛好兩句話"]
+
+# ---------- taiwan ----------
+
+[[questions]]
+id = "tw-01"
+category = "taiwan"
+prompt = "台灣最高的山是哪一座？海拔大約多少公尺？"
+must_mention = ["玉山", "約3952公尺"]
+
+[[questions]]
+id = "tw-02"
+category = "taiwan"
+prompt = "中華民國政府的「五院」是哪五院？請各用一句話說明職責。"
+must_mention = ["行政院：最高行政機關", "立法院：制定法律、審議預算", "司法院：掌理審判與解釋", "考試院：公務人員考試與銓敘", "監察院：彈劾、糾舉與審計"]
+
+[[questions]]
+id = "tw-03"
+category = "taiwan"
+prompt = "台灣的統一發票多久開獎一次？在哪幾個月的幾號開獎？"
+must_mention = ["每兩個月開獎一次", "單數月份（1、3、5、7、9、11月）", "25日"]
+
+[[questions]]
+id = "tw-04"
+category = "taiwan"
+prompt = "請把下列詞語改成台灣的慣用說法：視頻、軟件、網絡、打印機、出租車。"
+must_mention = ["影片（或視訊）", "軟體", "網路", "印表機", "計程車"]
+
+[[questions]]
+id = "tw-05"
+category = "taiwan"
+prompt = "台灣唯一不靠海的「縣」是哪一個？請舉出當地一個著名景點。"
+must_mention = ["南投縣", "景點正確，例如日月潭、清境農場或溪頭"]

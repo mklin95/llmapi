@@ -1,0 +1,6 @@
+# Development only: publish Ollama on the loopback interface for benchmarking.
+# Usage: docker compose -f compose.yaml -f compose.dev.yaml up -d
+services:
+  ollama:
+    ports:
+      - "127.0.0.1:11434:11434"

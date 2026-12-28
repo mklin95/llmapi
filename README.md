@@ -1,8 +1,8 @@
 # llmapi
 
-A self-hosted, OpenAI-compatible chat API that serves a local large language model from a single 8 GB consumer GPU.
+A self-hosted, OpenAI-compatible chat API that serves a local Large Language Model (LLM) from a single consumer GPU.
 
-> **Status: design phase.** The specification is in draft (v0.1) and no service code has been written yet. This README describes the intended design; see the [roadmap](#roadmap) for progress.
+> **Status: early development.** The inference baseline (M1) is complete, but the API has not been implemented yet. Except for M1, this README describes the intended design; see the [roadmap](#roadmap) for progress.
 
 ## Overview
 
@@ -45,10 +45,10 @@ Ollama has no built-in API key authentication and exposes model management endpo
 | Web framework | FastAPI, Pydantic v2 |
 | HTTP client | httpx |
 | Inference engine | Ollama |
-| Proposed model | Gemma 4 E4B QAT (`gemma4:e4b-it-qat`), subject to benchmarking in M1 |
+| Default model | Gemma 4 E4B QAT (`gemma4:e4b-it-qat`), selected in [M1](#m1-inference-baseline) |
 | Testing and quality | pytest, respx, ruff, GitHub Actions |
 
-**Target environment:** Ubuntu 26.04, Docker Compose, and an NVIDIA GTX 1080 (8 GB) with driver 580 and CUDA 12. Pascal GPUs are not supported by CUDA 13, so CUDA 13-only dependencies cannot be used.
+**Target environment:** Ubuntu 26.04, Docker Compose, and an NVIDIA GTX 1080 Ti (11 GB) with driver 580 and CUDA 12. Pascal GPUs are not supported by CUDA 13, so CUDA 13-only dependencies cannot be used.
 
 ## API
 
@@ -72,10 +72,109 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 ## Roadmap
 
-- [ ] **M1: Inference baseline.** Run Ollama on the GPU, benchmark candidate models, and select one
+- [x] **[M1: Inference baseline](#m1-inference-baseline).** Run Ollama on the GPU, benchmark candidate models, and select one
 - [ ] **M2: Minimal API.** Non-streaming completions, health checks, error format, and tests
 - [ ] **M3: Streaming.** SSE output, cancellation on client disconnect, and generation timeouts
 - [ ] **M4: Protection.** API keys, concurrency and queue limits, and JSON logging
 - [ ] **M5: Deployment and operations.** Non-root image, CI, metrics, and a troubleshooting guide
 
 Setup and development instructions will be added as each milestone is completed.
+
+## M1: Inference baseline
+
+**Goal:** choose a default model that runs entirely on a GTX 1080 Ti (11 GB), generates at least 30 tokens/s, and answers well in Traditional Chinese (Taiwan).
+
+**Result:** `gemma4:e4b-it-qat` was selected. Its quality score was close to that of the 12B model, at about twice the speed and roughly half the VRAM.
+
+### Running the experiment
+
+Prerequisites: Docker Compose, the NVIDIA Container Toolkit, and Python 3.11 or later. The scripts use only the Python standard library.
+
+1. Start Ollama. The development override publishes it on `127.0.0.1:11434` only.
+
+   ```bash
+   docker volume create ollama
+   docker compose -f compose.yaml -f compose.dev.yaml up -d --wait
+   ```
+
+2. Download the candidate models (about 18 GB in total).
+
+   ```bash
+   docker compose exec ollama ollama pull gemma4:e4b-it-qat
+   docker compose exec ollama ollama pull gemma4:12b-it-qat
+   docker compose exec ollama ollama pull granite3.3:8b
+   ```
+
+3. Measure speed and VRAM, then repeat with a larger context.
+
+   ```bash
+   python3 eval/benchmark.py
+   python3 eval/benchmark.py --models gemma4:e4b-it-qat --num-ctx 16384
+   ```
+
+4. Generate the answers, score them blind, and reveal the model names.
+
+   ```bash
+   python3 eval/blind.py generate
+   python3 eval/blind.py score
+   python3 eval/blind.py reveal
+   ```
+
+This repository already contains the recorded answers and scores, so `generate` stops rather than overwrite them. To start a new evaluation, run `generate --force`, which **discards the existing answers and scores**. Scoring saves after each question and can be resumed by running `score` again.
+
+### Experiment design
+
+**Performance.** Each model is loaded onto an empty GPU, warmed up, and given three runs of up to 512 output tokens at temperature 0. The input is 400 to 620 tokens, depending on the model's tokenizer. Each prompt starts with a unique line to prevent prompt cache reuse. Speed and time to first token are medians; VRAM is the increase over the idle GPU.
+
+**Answer quality.** [`eval/questions.toml`](eval/questions.toml) contains 20 short questions in Traditional Chinese, five per category:
+
+| Category | What it tests | Topics |
+|---|---|---|
+| `database` | Core concepts and SQL | ACID, primary and foreign keys, anti-join query, index costs, SQL injection |
+| `programming` | Code reasoning and fundamentals | List references, mutable defaults, second-largest value, HTTP 401 and 403, binary search |
+| `summarization` | Faithfulness and following length or format limits | One-sentence summary, action items, missing information, three bullet points, executive summary |
+| `taiwan` | Local knowledge and vocabulary | Highest mountain, five branches of government, receipt lottery, Taiwanese terms, landlocked county |
+
+Each question has four fields: `id`, `category`, `prompt`, and `must_mention`. The last one lists the points a good answer should cover. It guides the scorer and is never sent to the model.
+
+All models receive the same prompts at temperature 0, with a limit of 1,024 output tokens. Answers are shuffled for each question and shown as A, B, and C. One person scores each answer from 1 to 5, and model names stay hidden until every question is scored.
+
+### Results
+
+**Performance** at a context length of 8,192 tokens:
+
+| Model | Tokens/s | First token (s) | On GPU | VRAM (MiB) |
+|---|---|---|---|---|
+| **`gemma4:e4b-it-qat`** | **63.0** | **0.21** | 100% | **4,494** |
+| `gemma4:12b-it-qat` | 30.0 | 0.93 | 100% | 8,180 |
+| `granite3.3:8b` | 39.7 | 0.95 | 100% | 6,400 |
+
+**Answer quality**, as mean scores out of 5:
+
+| Model | Database | Programming | Summarization | Taiwan | Overall |
+|---|---|---|---|---|---|
+| **`gemma4:e4b-it-qat`** | 4.40 | **5.00** | 4.20 | **3.20** | 4.20 |
+| `gemma4:12b-it-qat` | **4.80** | **5.00** | 4.40 | 3.00 | **4.30** |
+| `granite3.3:8b` | 4.60 | 3.80 | **4.80** | 2.20 | 3.85 |
+
+**Effect of context length** on `gemma4:e4b-it-qat`, with GPU buffer sizes taken from the Ollama log:
+
+| Context | Tokens/s | VRAM (MiB) | Model weights (MiB) | KV cache (MiB) |
+|---|---|---|---|---|
+| 8,192 | 63.0 | 4,494 | 2,696 | 188 |
+| 16,384 | 64.5 | 4,634 | 2,696 | 316 |
+
+### Findings
+
+- **E4B offers the best balance.** The 12B model scored only 0.10 higher overall, with identical scores on 15 of 20 questions, and its speed only just meets the 30 tokens/s target.
+- **Granite was strongest at summarization but weaker at code.** It scored 2 out of 5 on two basic Python questions.
+- **Local knowledge is a weakness of all three models.** Each scored 1 out of 5 on the receipt lottery and landlocked county questions, so factual answers about Taiwan need to be verified.
+- **A longer context uses more VRAM but does not change the model weights.** The extra memory goes mainly to the KV cache, which in a standard transformer grows as:
+
+  $$\text{KV cache size} \propto \text{context length} \times \text{layers} \times \text{KV heads} \times \text{head dimension} \times \text{bytes per value}$$
+
+  The increase is small for E4B because most of its cached layers use a fixed-size sliding window. The 2% speed difference is within the range of measurement noise.
+
+**Limitations:** the evaluation uses 20 simple questions and a single scorer. It is sufficient for choosing a default model for this project, but not for ranking the models in general.
+
+Raw data is available in [`eval/results/`](eval/results/).

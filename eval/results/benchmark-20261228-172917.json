@@ -1,0 +1,12 @@
+[
+  {
+    "model": "gemma4:e4b-it-qat",
+    "num_ctx": 16384,
+    "tokens_per_s": 64.5,
+    "first_token_s": 0.21,
+    "prompt_tokens": 401,
+    "load_s": 16.4,
+    "gpu_percent": 100,
+    "vram_mib": 4634
+  }
+]

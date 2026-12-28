@@ -1,0 +1,11 @@
+# Copy to questions.toml and write 20 questions: 5 per category.
+# Categories: database, programming, summarization, taiwan
+# Write must_mention before reading any model output.
+
+[[questions]]
+id = "example-01"
+category = "programming"
+prompt = """
+Python的list和tuple有什麼差別？請用繁體中文回答。
+"""
+must_mention = ["list可以修改，tuple不行", "tuple的元素都可雜湊時，可以當dict的key"]
