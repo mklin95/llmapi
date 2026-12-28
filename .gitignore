@@ -1,0 +1,45 @@
+# Secrets (commit .env.example only)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Data and docs
+docs/
+data/
+
+# Python (uv.lock is committed on purpose)
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Test and lint caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Model weights
+*.gguf
+*.safetensors
+
+# Logs
+*.log
+logs/
+
+# Local overrides
+compose.override.yaml
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Editor and OS
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
