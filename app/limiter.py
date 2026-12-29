@@ -19,29 +19,32 @@ class Limiter:
         self._slots = asyncio.Semaphore(max_concurrency)
         self._max_queue = max_queue
         self._queue_timeout_s = queue_timeout_s
-        self._waiting = 0
+        self.active = 0
+        self.waiting = 0
 
     @asynccontextmanager
     async def slot(self) -> AsyncGenerator[None]:
         """Hold one generation slot. Waiting requests are served in order."""
         await self._acquire()
+        self.active += 1
         try:
             yield
         finally:
+            self.active -= 1
             self._slots.release()
 
     async def _acquire(self) -> None:
         if not self._slots.locked():
             await self._slots.acquire()
             return
-        if self._waiting >= self._max_queue:
+        if self.waiting >= self._max_queue:
             raise APIError(
                 429,
                 "queue_full",
                 "The service is busy. Please try again later.",
                 headers={"Retry-After": str(RETRY_AFTER_S)},
             )
-        self._waiting += 1
+        self.waiting += 1
         try:
             async with asyncio.timeout(self._queue_timeout_s):
                 await self._slots.acquire()
@@ -50,4 +53,4 @@ class Limiter:
                 503, "queue_timeout", "The request waited too long in the queue."
             ) from exc
         finally:
-            self._waiting -= 1
+            self.waiting -= 1

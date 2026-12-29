@@ -2,7 +2,9 @@
 
 A self-hosted, OpenAI-compatible chat API that serves a local Large Language Model (LLM) from a single consumer GPU.
 
-> **Status: early development.** The API supports streaming, API keys, and request queueing (M1 to M4). Production deployment, CI, and metrics (M5) are planned; see the [roadmap](#roadmap) for progress.
+[![CI](https://github.com/mklin95/llmapi/actions/workflows/ci.yml/badge.svg)](https://github.com/mklin95/llmapi/actions/workflows/ci.yml)
+
+> **Status:** all planned features are in place; final verification of M5 is in progress. See the [roadmap](#roadmap). The service is intended for use on the local machine only.
 
 ## Overview
 
@@ -10,7 +12,7 @@ llmapi puts a FastAPI gateway in front of [Ollama](https://ollama.com). Ollama r
 
 The project is also a learning exercise in GPU container deployment, asynchronous APIs, streaming, concurrency control, and service operations.
 
-### Planned features
+### Features
 
 - Chat completions, streaming (SSE) and non-streaming, using a subset of the OpenAI API
 - API key authentication with hashed keys
@@ -19,6 +21,41 @@ The project is also a learning exercise in GPU container deployment, asynchronou
 - Deployment with Docker Compose, and CI that needs no GPU
 
 RAG, user registration, billing, multi-GPU serving, fine-tuning, and image or audio input are out of scope for this version.
+
+## Quick start
+
+Prerequisites: Git, Docker Compose, an NVIDIA GPU with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), and [`uv`](https://docs.astral.sh/uv/).
+
+1. Get the code and create an API key. The command prints the key once, together with its hash.
+
+   ```bash
+   git clone https://github.com/mklin95/llmapi.git
+   cd llmapi
+   cp .env.example .env
+   uv run python -m app.auth
+   ```
+
+2. Set `API_KEY_HASHES` in `.env` to the printed **hash**, and export the **key** for the client:
+
+   ```bash
+   export LLM_API_KEY="sk-..."
+   ```
+
+3. Start the services and download the model.
+
+   ```bash
+   docker volume create ollama
+   docker compose up -d --build --wait
+   docker compose exec ollama ollama pull gemma4:e4b-it-qat
+   ```
+
+4. Check that the service is ready, then send the [example request](#api).
+
+   ```bash
+   curl http://127.0.0.1:8000/readyz
+   ```
+
+The first chat request can take about 20 seconds longer while the model loads into VRAM. If something fails, see [Troubleshooting](TROUBLESHOOTING.md).
 
 ## Architecture
 
@@ -58,6 +95,7 @@ Ollama has no built-in API key authentication and exposes model management endpo
 | `GET /v1/models` | Yes | List available models |
 | `GET /healthz` | No | Check that the API process is alive |
 | `GET /readyz` | No | Check that Ollama is reachable and the model is downloaded |
+| `GET /metrics` | No | Report [metrics](#metrics) in the Prometheus text format |
 
 Requests to `/v1` need an API key; see [M4](#m4-protection) for how to create one.
 
@@ -78,9 +116,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 - [x] **[M2: Minimal API](#m2-minimal-api).** Non-streaming completions, health checks, error format, and tests
 - [x] **[M3: Streaming](#m3-streaming).** SSE output, cancellation on client disconnect, and generation timeouts
 - [x] **[M4: Protection](#m4-protection).** API keys, concurrency and queue limits, and JSON logging
-- [ ] **M5: Deployment and operations.** Non-root image, CI, metrics, and a troubleshooting guide
-
-Setup and development instructions will be added as each milestone is completed.
+- [ ] **[M5: Deployment and operations](#m5-deployment-and-operations).** Multi-stage non-root image, CI, metrics, and a [troubleshooting guide](TROUBLESHOOTING.md)
 
 ## M1: Inference baseline
 
@@ -187,21 +223,7 @@ Raw data is available in [`eval/results/`](eval/results/).
 
 ### Running the API
 
-Create the model volume and download the default model first, as described in [M1](#running-the-experiment). Then create the configuration and an API key:
-
-```bash
-cp .env.example .env
-uv run python -m app.auth
-```
-
-Set `API_KEY_HASHES` in `.env` to the printed hash, and start both services:
-
-```bash
-docker compose up -d --build --wait
-curl http://127.0.0.1:8000/readyz
-```
-
-`/readyz` returns 200 once Ollama is reachable and the model is downloaded. The first chat request can take about 20 seconds longer while the model loads into VRAM.
+Follow the [quick start](#quick-start). `/readyz` returns 200 once Ollama is reachable and the model is downloaded.
 
 ### Request fields
 
@@ -273,9 +295,7 @@ import os
 
 from openai import OpenAI
 
-client = OpenAI(
-    base_url="http://127.0.0.1:8000/v1", api_key=os.environ["LLM_API_KEY"]
-)
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key=os.environ["LLM_API_KEY"])
 stream = client.chat.completions.create(
     model="chat-default",
     messages=[{"role": "user", "content": "What is ACID?"}],
@@ -368,3 +388,49 @@ docker compose logs api --no-log-prefix | grep req_...
 - **Keys are stored as SHA-256 hashes** and compared in constant time. A fast hash is sufficient because the keys are long and random.
 
 **Limitation:** the queue is kept in process memory, so the API must run with a single worker.
+
+## M5: Deployment and operations
+
+**Goal:** build a small image, check every change automatically, and make the state of the service visible.
+
+### Image
+
+The [`Dockerfile`](Dockerfile) has two stages. The first installs the locked dependencies with `uv`; the second copies only the installed packages and the application. The container runs as the unprivileged user `nobody`.
+
+### Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) runs two jobs on every push to `main` and every pull request:
+
+| Job | Checks |
+|---|---|
+| `test` | Lock file, lint, formatting, and tests |
+| `image` | Compose files, image build, `/healthz` in the running container, and rejection of requests without a key |
+
+CI has no GPU and simulates Ollama, so it cannot detect problems with the real model, driver, or VRAM.
+
+### Metrics
+
+```bash
+curl http://127.0.0.1:8000/metrics
+```
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `llmapi_requests_total` | Counter | Finished requests by route, status, and error code |
+| `llmapi_active_generations` | Gauge | Requests holding a generation slot |
+| `llmapi_queued_requests` | Gauge | Requests waiting for a slot |
+| `llmapi_queue_seconds` | Histogram | Waiting time before getting a slot |
+| `llmapi_first_token_seconds` | Histogram | Time from getting a slot to the first text |
+| `llmapi_chat_duration_seconds` | Histogram | Total time of successful chat requests |
+| `llmapi_generation_tokens_per_second` | Histogram | Generation speed |
+| `llmapi_tokens_total` | Counter | Prompt and completion tokens of completed replies |
+
+Metrics contain no keys or message content. They are kept in memory and reset when the API restarts. A Prometheus server can collect them, but none is included.
+
+### Restart behavior
+
+Both services use `restart: unless-stopped`, so Docker starts them again after a crash or reboot, provided that Docker itself starts at boot (`systemctl is-enabled docker`). Services stopped with `docker compose stop` stay stopped.
+
+### Local use only
+
+The API is published on `127.0.0.1` without TLS. Before allowing access from a network, add a reverse proxy with HTTPS and a firewall rule, and do not forward `/metrics`, which needs no API key.

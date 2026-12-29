@@ -148,9 +148,9 @@ def test_disconnect_while_queued_frees_the_place(client, ollama):
             running = asyncio.create_task(http.post(URL, json=body()))
             await wait_until(lambda: server.active == 1)
 
-            await disconnect_when(client.app, body(), lambda: limiter._waiting == 1)
+            await disconnect_when(client.app, body(), lambda: limiter.waiting == 1)
 
-            assert limiter._waiting == 0
+            assert limiter.waiting == 0
             server.finish.set()
             assert (await running).status_code == 200
             assert server.total == 1

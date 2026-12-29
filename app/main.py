@@ -8,8 +8,9 @@ from app.backends.ollama import OllamaBackend
 from app.config import Settings
 from app.errors import register_error_handlers
 from app.limiter import Limiter
+from app.metrics import Metrics
 from app.request_log import RequestLogMiddleware
-from app.routers import chat, health, models
+from app.routers import chat, health, metrics, models
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,9 +37,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_queue=settings.max_queue,
         queue_timeout_s=settings.queue_timeout_s,
     )
-    app.add_middleware(RequestLogMiddleware)
+    app.state.metrics = Metrics(app.state.limiter)
+    app.add_middleware(RequestLogMiddleware, metrics=app.state.metrics)
     register_error_handlers(app)
     app.include_router(chat.router)
     app.include_router(models.router)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     return app

@@ -1,4 +1,4 @@
-"""Write one JSON log line per request, without keys or message content."""
+"""Log and measure each request once, without keys or message content."""
 
 import json
 import logging
@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.errors import failure_body
+from app.metrics import Metrics
 
 logger = logging.getLogger("app.request")
 
@@ -33,8 +34,9 @@ class JsonFormatter(logging.Formatter):
 class RequestLogMiddleware:
     """Create a record that handlers fill in, then log it when the request ends."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, metrics: Metrics) -> None:
         self.app = app
+        self.metrics = metrics
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -64,6 +66,10 @@ class RequestLogMiddleware:
                 await response(scope, receive, send_and_record)
         finally:
             record["duration_s"] = round(time.perf_counter() - start, 3)
+            # Use the route instead of the raw path: clients can request any path,
+            # and each new label value would take up memory forever.
+            route = getattr(scope.get("route"), "path", "unmatched")
+            self.metrics.observe(record, route)
             logger.log(_level(record), "request", extra={"fields": record})
 
 
@@ -71,6 +77,6 @@ def _level(record: dict[str, Any]) -> int:
     status = record["status"] or 500
     if status >= 500 or (status == 200 and "error" in record):
         return logging.ERROR
-    if record["path"] in ("/healthz", "/readyz"):
+    if record["path"] in ("/healthz", "/readyz", "/metrics"):
         return logging.DEBUG  # Probes run every few seconds.
     return logging.INFO
