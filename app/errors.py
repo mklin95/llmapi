@@ -1,7 +1,7 @@
 """Single error format for every failed request."""
 
-import logging
-import uuid
+import traceback
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -15,26 +15,44 @@ from app.backends.base import (
     GenerationTimeoutError,
 )
 
-logger = logging.getLogger("uvicorn.error")
+APP_DIR = str(Path(__file__).parent)
 
 
 class APIError(Exception):
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.headers = headers
 
 
-def error_response(status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(_format(status, code, message), status_code=status)
+def error_body(
+    record: dict[str, Any], status: int, code: str, message: str
+) -> dict[str, Any]:
+    """Build the error body and add the error code to the request's log record."""
+    record["error"] = code
+    error_type = {401: "authentication_error", 429: "rate_limit_error"}.get(
+        status, "api_error" if status >= 500 else "invalid_request_error"
+    )
+    error = {
+        "type": error_type,
+        "code": code,
+        "message": message,
+        "request_id": record["request_id"],
+    }
+    return {"error": error}
 
 
-def error_body(exc: Exception) -> tuple[int, dict[str, Any]]:
-    """Describe a failure while serving a request, and log its details.
-
-    The details are never sent to the client.
-    """
+def failure_body(record: dict[str, Any], exc: Exception) -> tuple[int, dict[str, Any]]:
+    """Describe a server-side failure. Details are logged, never sent to the client."""
     match exc:
         case GenerationTimeoutError():
             status, code = 504, "generation_timeout"
@@ -47,54 +65,53 @@ def error_body(exc: Exception) -> tuple[int, dict[str, Any]]:
             message = "The model backend returned an error."
         case _:
             status, code, message = 500, "internal_error", "Internal server error."
-    body = _format(status, code, message)
-    detail = str(exc) if isinstance(exc, BackendError) else type(exc).__name__
-    logger.error("%s %s: %s", body["error"]["request_id"], code, detail)
-    return status, body
+    if isinstance(exc, BackendError):
+        record["detail"] = str(exc)
+    else:
+        # The message of an unexpected exception may contain user input, so log
+        # only its type and location.
+        record["detail"] = type(exc).__name__
+        frames = traceback.extract_tb(exc.__traceback__)
+        own_frames = [f for f in frames if f.filename.startswith(APP_DIR)]
+        record["traceback"] = [
+            f"{f.filename}:{f.lineno} {f.name}" for f in [*own_frames[-5:], frames[-1]]
+        ]
+    return status, error_body(record, status, code, message)
 
 
-def _format(status: int, code: str, message: str) -> dict[str, Any]:
-    error = {
-        "type": "api_error" if status >= 500 else "invalid_request_error",
-        "code": code,
-        "message": message,
-        "request_id": f"req_{uuid.uuid4().hex}",
-    }
-    return {"error": error}
-
-
-async def handle_api_error(_: Request, exc: APIError) -> JSONResponse:
-    return error_response(exc.status, exc.code, exc.message)
+async def handle_api_error(request: Request, exc: APIError) -> JSONResponse:
+    body = error_body(request.state.record, exc.status, exc.code, exc.message)
+    return JSONResponse(body, status_code=exc.status, headers=exc.headers)
 
 
 async def handle_validation_error(
-    _: Request, exc: RequestValidationError
+    request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     # Report the location and reason only. The rejected input may be private.
     problems = [
         f"{'.'.join(str(part) for part in error['loc'][1:]) or 'body'}: {error['msg']}"
         for error in exc.errors()
     ]
-    return error_response(422, "invalid_request", "; ".join(problems))
+    body = error_body(request.state.record, 422, "invalid_request", "; ".join(problems))
+    return JSONResponse(body, status_code=422)
 
 
-async def handle_http_exception(_: Request, exc: HTTPException) -> JSONResponse:
+async def handle_http_exception(request: Request, exc: HTTPException) -> JSONResponse:
     code = {404: "not_found", 405: "method_not_allowed"}.get(
         exc.status_code, "http_error"
     )
-    response = error_response(exc.status_code, code, str(exc.detail))
-    response.headers.update(exc.headers or {})
-    return response
+    body = error_body(request.state.record, exc.status_code, code, str(exc.detail))
+    return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
 
 
-async def handle_failure(_: Request, exc: Exception) -> JSONResponse:
-    status, body = error_body(exc)
+async def handle_backend_error(request: Request, exc: BackendError) -> JSONResponse:
+    status, body = failure_body(request.state.record, exc)
     return JSONResponse(body, status_code=status)
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    # Unexpected exceptions are handled in app.request_log.
     app.add_exception_handler(APIError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_exception_handler(HTTPException, handle_http_exception)
-    app.add_exception_handler(BackendError, handle_failure)
-    app.add_exception_handler(Exception, handle_failure)
+    app.add_exception_handler(BackendError, handle_backend_error)

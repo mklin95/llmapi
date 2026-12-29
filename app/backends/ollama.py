@@ -12,8 +12,7 @@ from app.backends.base import (
     BackendUnavailableError,
     ChatChunk,
     ChatOptions,
-    ChatResult,
-    FinishReason,
+    ChatUsage,
 )
 
 
@@ -35,8 +34,18 @@ def _check_status(response: httpx.Response, path: str) -> None:
         raise BackendError(f"HTTP {response.status_code} from {path}")
 
 
-def _finish_reason(data: dict[str, Any]) -> FinishReason:
-    return "length" if data["done_reason"] == "length" else "stop"
+def _final_chunk(data: dict[str, Any]) -> ChatChunk:
+    completion_tokens = data.get("eval_count", 0)
+    generation_ns = data.get("eval_duration", 0)
+    speed = completion_tokens / (generation_ns / 1e9) if generation_ns else 0
+    return ChatChunk(
+        finish_reason="length" if data["done_reason"] == "length" else "stop",
+        usage=ChatUsage(
+            prompt_tokens=data.get("prompt_eval_count", 0),
+            completion_tokens=completion_tokens,
+            tokens_per_s=round(speed, 1),
+        ),
+    )
 
 
 class OllamaBackend:
@@ -47,27 +56,11 @@ class OllamaBackend:
         self._num_ctx = num_ctx
         self._enable_thinking = enable_thinking
 
-    async def chat(
-        self, model: str, messages: list[dict[str, str]], options: ChatOptions
-    ) -> ChatResult:
-        path = "/api/chat"
-        payload = self._payload(model, messages, options, stream=False)
-        with _translate_errors(path):
-            response = await self._client.post(path, json=payload)
-            _check_status(response, path)
-            data = response.json()
-            return ChatResult(
-                content=data["message"]["content"],
-                finish_reason=_finish_reason(data),
-                prompt_tokens=data["prompt_eval_count"],
-                completion_tokens=data["eval_count"],
-            )
-
     async def stream_chat(
         self, model: str, messages: list[dict[str, str]], options: ChatOptions
     ) -> AsyncGenerator[ChatChunk]:
         path = "/api/chat"
-        payload = self._payload(model, messages, options, stream=True)
+        payload = self._payload(model, messages, options)
         finished = False
         with _translate_errors(path):
             async with self._client.stream("POST", path, json=payload) as response:
@@ -81,7 +74,7 @@ class OllamaBackend:
                         yield ChatChunk(content=content)
                     if data["done"]:
                         finished = True
-                        yield ChatChunk(finish_reason=_finish_reason(data))
+                        yield _final_chunk(data)
         if not finished:
             raise BackendError(f"Incomplete stream from {path}")
 
@@ -97,13 +90,11 @@ class OllamaBackend:
         model: str,
         messages: list[dict[str, str]],
         options: ChatOptions,
-        *,
-        stream: bool,
     ) -> dict[str, Any]:
         return {
             "model": model,
             "messages": messages,
-            "stream": stream,
+            "stream": True,
             "think": self._enable_thinking,
             "options": {
                 "num_ctx": self._num_ctx,

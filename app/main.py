@@ -7,7 +7,9 @@ from fastapi import FastAPI
 from app.backends.ollama import OllamaBackend
 from app.config import Settings
 from app.errors import register_error_handlers
-from app.routers import chat, health
+from app.limiter import Limiter
+from app.request_log import RequestLogMiddleware
+from app.routers import chat, health, models
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -29,10 +31,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="llmapi", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.limiter = Limiter(
+        max_concurrency=settings.max_concurrency,
+        max_queue=settings.max_queue,
+        queue_timeout_s=settings.queue_timeout_s,
+    )
+    app.add_middleware(RequestLogMiddleware)
     register_error_handlers(app)
     app.include_router(chat.router)
+    app.include_router(models.router)
     app.include_router(health.router)
     return app
-
-
-app = create_app()

@@ -27,26 +27,22 @@ class ChatOptions:
 
 
 @dataclass(frozen=True)
-class ChatResult:
-    content: str
-    finish_reason: FinishReason
+class ChatUsage:
     prompt_tokens: int
     completion_tokens: int
+    tokens_per_s: float
 
 
 @dataclass(frozen=True)
 class ChatChunk:
-    """One piece of a streamed reply. Only the last one has a finish reason."""
+    """One piece of a reply. Only the last one has a finish reason and usage."""
 
     content: str = ""
     finish_reason: FinishReason | None = None
+    usage: ChatUsage | None = None
 
 
 class ChatBackend(Protocol):
-    async def chat(
-        self, model: str, messages: list[dict[str, str]], options: ChatOptions
-    ) -> ChatResult: ...
-
     def stream_chat(
         self, model: str, messages: list[dict[str, str]], options: ChatOptions
     ) -> AsyncGenerator[ChatChunk]:

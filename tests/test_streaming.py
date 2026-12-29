@@ -5,6 +5,8 @@ import httpx
 import pytest
 from openai import OpenAI
 
+from tests.conftest import API_KEY
+
 URL = "/v1/chat/completions"
 REQUEST = {
     "model": "chat-default",
@@ -162,7 +164,10 @@ def test_client_disconnect_stops_ollama(client, ollama, next_step):
         "method": "POST",
         "path": URL,
         "query_string": b"",
-        "headers": [(b"content-type", b"application/json")],
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"authorization", f"Bearer {API_KEY}".encode()),
+        ],
     }
 
     async def run():
@@ -190,7 +195,7 @@ def test_client_disconnect_stops_ollama(client, ollama, next_step):
 
 
 def test_openai_sdk(client, ollama):
-    sdk = OpenAI(api_key="unused", base_url="http://testserver/v1", http_client=client)
+    sdk = OpenAI(api_key=API_KEY, base_url="http://testserver/v1", http_client=client)
 
     mock_stream(ollama, HELLO, WORLD, STOP)
     stream = sdk.chat.completions.create(**REQUEST)
@@ -198,3 +203,5 @@ def test_openai_sdk(client, ollama):
 
     assert "".join(c.delta.content or "" for c in chunks) == "你好\n世界"
     assert chunks[-1].finish_reason == "stop"
+
+    assert [model.id for model in sdk.models.list()] == ["chat-default"]

@@ -59,7 +59,7 @@ def test_sends_expected_request_to_ollama(client, ollama):
     assert json.loads(route.calls.last.request.content) == {
         "model": "test-model:1b",
         "messages": [{"role": "user", "content": "Hi"}],
-        "stream": False,
+        "stream": True,
         "think": False,
         "options": {
             "num_ctx": 8192,

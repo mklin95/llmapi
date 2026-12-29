@@ -2,7 +2,7 @@
 
 A self-hosted, OpenAI-compatible chat API that serves a local Large Language Model (LLM) from a single consumer GPU.
 
-> **Status: early development.** The inference baseline (M1), a minimal API (M2), and streaming (M3) are complete. API keys and queueing are planned; see the [roadmap](#roadmap) for progress.
+> **Status: early development.** The API supports streaming, API keys, and request queueing (M1 to M4). Production deployment, CI, and metrics (M5) are planned; see the [roadmap](#roadmap) for progress.
 
 ## Overview
 
@@ -55,16 +55,17 @@ Ollama has no built-in API key authentication and exposes model management endpo
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `POST /v1/chat/completions` | Yes | Create a chat completion |
-| `GET /v1/models` (planned) | Yes | List available models |
+| `GET /v1/models` | Yes | List available models |
 | `GET /healthz` | No | Check that the API process is alive |
 | `GET /readyz` | No | Check that Ollama is reachable and the model is downloaded |
 
-API keys will be enforced from M4. Until then, all endpoints are unauthenticated, so keep the API bound to `127.0.0.1`.
+Requests to `/v1` need an API key; see [M4](#m4-protection) for how to create one.
 
 Example request:
 
 ```bash
 curl http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer $LLM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "chat-default", "messages": [{"role": "user", "content": "What is ACID?"}]}'
 ```
@@ -76,7 +77,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 - [x] **[M1: Inference baseline](#m1-inference-baseline).** Run Ollama on the GPU, benchmark candidate models, and select one
 - [x] **[M2: Minimal API](#m2-minimal-api).** Non-streaming completions, health checks, error format, and tests
 - [x] **[M3: Streaming](#m3-streaming).** SSE output, cancellation on client disconnect, and generation timeouts
-- [ ] **M4: Protection.** API keys, concurrency and queue limits, and JSON logging
+- [x] **[M4: Protection](#m4-protection).** API keys, concurrency and queue limits, and JSON logging
 - [ ] **M5: Deployment and operations.** Non-root image, CI, metrics, and a troubleshooting guide
 
 Setup and development instructions will be added as each milestone is completed.
@@ -186,10 +187,16 @@ Raw data is available in [`eval/results/`](eval/results/).
 
 ### Running the API
 
-Create the model volume and download the default model first, as described in [M1](#running-the-experiment). Then start both services:
+Create the model volume and download the default model first, as described in [M1](#running-the-experiment). Then create the configuration and an API key:
 
 ```bash
 cp .env.example .env
+uv run python -m app.auth
+```
+
+Set `API_KEY_HASHES` in `.env` to the printed hash, and start both services:
+
+```bash
 docker compose up -d --build --wait
 curl http://127.0.0.1:8000/readyz
 ```
@@ -217,11 +224,14 @@ Every error uses the same format:
 
 | Status | Code | Cause |
 |---|---|---|
+| 401 | `invalid_api_key` | The API key is missing or wrong |
 | 404 | `model_not_found` | The model alias is unknown |
 | 413 | `input_too_long` | The messages exceed the character limit |
 | 422 | `invalid_request` | A field is missing, unknown, or out of range |
+| 429 | `queue_full` | Too many requests are waiting; retry after the `Retry-After` delay |
 | 502 | `backend_error` | Ollama returned an error or an unusable response |
 | 503 | `backend_unavailable` | Ollama is unreachable, or `/readyz` found that the service is not ready |
+| 503 | `queue_timeout` | The request waited too long in the queue |
 | 504 | `generation_timeout` | Generation exceeded the time limit |
 
 ### Design
@@ -251,16 +261,21 @@ Set `stream` to `true`. The `-N` option stops curl from buffering the output:
 
 ```bash
 curl -N http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer $LLM_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model": "chat-default", "stream": true, "messages": [{"role": "user", "content": "What is ACID?"}]}'
 ```
 
-The OpenAI Python SDK works by changing `base_url`. The SDK requires a key, but the API ignores it until M4:
+The OpenAI Python SDK works by changing `base_url` and the API key:
 
 ```python
+import os
+
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+client = OpenAI(
+    base_url="http://127.0.0.1:8000/v1", api_key=os.environ["LLM_API_KEY"]
+)
 stream = client.chat.completions.create(
     model="chat-default",
     messages=[{"role": "user", "content": "What is ACID?"}],
@@ -290,4 +305,66 @@ data: [DONE]
 - **Time limit.** `GENERATION_TIMEOUT_S` limits the whole request, including model loading. The default is 120 seconds.
 - **Cancellation.** When the client disconnects, the API closes its connection to Ollama, which stops generating. In a test on the GTX 1080 Ti, GPU utilization fell from about 90% to 0% within about one second.
 
-**Limitations:** a disconnect is detected only after the first piece has been generated. Non-streaming requests are not cancelled on disconnect; they run until they finish or reach the time limit.
+## M4: Protection
+
+**Goal:** allow only known clients, keep waiting times predictable under load, and record what happened without storing private content.
+
+### API keys
+
+Create a key and its hash:
+
+```bash
+uv run python -m app.auth
+```
+
+Give the key to the client; it is shown only once. Add the hash to `API_KEY_HASHES` in `.env`, using commas to separate several hashes, then apply the change:
+
+```bash
+docker compose up -d --wait
+export LLM_API_KEY="sk-..."
+```
+
+To revoke a key, remove its hash and run `docker compose up -d --wait` again. The API refuses to start without a valid hash, so it cannot be left open by mistake.
+
+### Queueing
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MAX_CONCURRENCY` | 1 | Requests generating at the same time; must match `OLLAMA_NUM_PARALLEL` |
+| `MAX_QUEUE` | 3 | Requests allowed to wait |
+| `QUEUE_TIMEOUT_S` | 60 | Longest wait before status 503 |
+
+Waiting requests are served in order. When the queue is full, new requests are rejected at once with status 429, which is more useful to a client than a long wait that may end in a timeout.
+
+Five simultaneous requests for 300 tokens each on the GTX 1080 Ti gave this result:
+
+| Request | Status | Time (s) |
+|---|---|---|
+| Generated immediately | 200 | 4.3 |
+| First in the queue | 200 | 8.7 |
+| Second in the queue | 200 | 13.0 |
+| Third in the queue | 200 | 17.4 |
+| Rejected | 429 | 0.01 |
+
+### Logging
+
+Each request produces one JSON line:
+
+```json
+{"time": "2026-12-28T15:32:56.115+00:00", "level": "INFO", "message": "request", "request_id": "req_...", "method": "POST", "path": "/v1/chat/completions", "status": 200, "stream": false, "input_chars": 13, "queue_s": 4.335, "first_token_s": 0.044, "finish_reason": "length", "prompt_tokens": 18, "completion_tokens": 300, "tokens_per_s": 69.9, "duration_s": 8.68}
+```
+
+API keys and message content are never logged. Error responses contain the same `request_id`, so a reported error can be found in the log:
+
+```bash
+docker compose logs api --no-log-prefix | grep req_...
+```
+
+### Design
+
+- **A slot is held until generation really ends.** For a streamed reply, that is after the last chunk, not when the request handler returns.
+- **Disconnected clients free their place** while waiting, before the first token, and during generation, for both streaming and non-streaming requests.
+- **Stalled clients are dropped.** A client that stops reading cannot hold the only slot beyond the generation time limit.
+- **Keys are stored as SHA-256 hashes** and compared in constant time. A fast hash is sufficient because the keys are long and random.
+
+**Limitation:** the queue is kept in process memory, so the API must run with a single worker.
