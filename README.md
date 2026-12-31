@@ -4,7 +4,7 @@ A self-hosted, OpenAI-compatible chat API that serves a local Large Language Mod
 
 [![CI](https://github.com/mklin95/llmapi/actions/workflows/ci.yml/badge.svg)](https://github.com/mklin95/llmapi/actions/workflows/ci.yml)
 
-> **Status:** all planned features are in place; final verification of M5 is in progress. See the [roadmap](#roadmap). The service is intended for use on the local machine only.
+> **Status:** complete. All five milestones in the [roadmap](#roadmap) are finished. The service is intended for use on the local machine only.
 
 ## Overview
 
@@ -116,7 +116,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 - [x] **[M2: Minimal API](#m2-minimal-api).** Non-streaming completions, health checks, error format, and tests
 - [x] **[M3: Streaming](#m3-streaming).** SSE output, cancellation on client disconnect, and generation timeouts
 - [x] **[M4: Protection](#m4-protection).** API keys, concurrency and queue limits, and JSON logging
-- [ ] **[M5: Deployment and operations](#m5-deployment-and-operations).** Multi-stage non-root image, CI, metrics, and a [troubleshooting guide](TROUBLESHOOTING.md)
+- [x] **[M5: Deployment and operations](#m5-deployment-and-operations).** Multi-stage non-root image, CI, metrics, and a [troubleshooting guide](TROUBLESHOOTING.md)
 
 ## M1: Inference baseline
 
