@@ -113,3 +113,36 @@ docker compose logs api --no-log-prefix --tail 20
 | Another setting name | That value in `.env` is invalid | Compare it with `.env.example` |
 
 Then run `docker compose up -d --wait`. The API refuses to start without a valid hash so that it is never left open by mistake.
+
+## The bot cannot connect
+
+This applies to the gateway described in [M6](README.md#m6-lan-access). First run the test on the bot host:
+
+```bash
+curl --cacert llmapi-ca.crt https://<LAN_IP>:8443/v1/models -H "api-key: $LLM_API_KEY"
+```
+
+| Result | Cause | Fix |
+|---|---|---|
+| 403 `ip_not_allowed` | The address of the bot host is not `BOT_IP` | Find the address of the bot host as shown below, and set `BOT_IP` to it |
+| 401 `invalid_api_key` | The gateway admitted the host, but the key is wrong | See [401](#status-401-invalid_api_key) |
+| 502 `gateway_error` | The API is not running | See [Start here](#start-here) |
+| `unable to get local issuer certificate` | The CA certificate is missing or outdated | Export `llmapi-ca.crt` again and copy it to the bot host |
+| Connection refused | The gateway is not running, or the address of this machine has changed | Compare `ip -4 addr` with `LAN_IP`, then run `docker compose up -d --wait` |
+| Timeout | A network firewall blocks port 8443, or the two hosts cannot reach each other | Try `ping <LAN_IP>`, then ask the network administrator |
+
+To find the address that the bot host uses to reach the gateway, run this on the bot host:
+
+```bash
+# Linux: the address after "src"
+ip route get <LAN_IP>
+```
+
+```powershell
+# Windows PowerShell
+(Find-NetRoute -RemoteIPAddress <LAN_IP>)[0].IPAddress
+```
+
+On Windows, use `curl.exe` and add `--ssl-no-revoke`, because a private CA has no revocation server.
+
+If `docker compose ps` does not list `caddy`, check that `COMPOSE_FILE` is set in `.env`.

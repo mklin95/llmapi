@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.auth import hash_key
 from app.config import Settings
+from tests.conftest import API_KEY
 
 CHAT_URL = "/v1/chat/completions"
 
@@ -29,6 +30,28 @@ def test_hash_is_not_accepted_as_key(client):
     headers = {"Authorization": f"Bearer {hash_key('sk-test-key')}"}
 
     assert client.get("/v1/models", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("api_key", "bearer", "status"),
+    [
+        (API_KEY, None, 200),
+        (API_KEY, "wrong-key", 200),
+        ("wrong-key", None, 401),
+        ("wrong-key", API_KEY, 401),
+        ("", API_KEY, 200),  # An empty header counts as not sent.
+        (hash_key(API_KEY), None, 401),
+        (f"Bearer {API_KEY}", None, 401),
+    ],
+)
+def test_azure_style_header(client, caplog, api_key, bearer, status):
+    del client.headers["Authorization"]
+    headers = {"api-key": api_key}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+
+    assert client.get("/v1/models", headers=headers).status_code == status
+    assert API_KEY not in caplog.text
 
 
 def test_health_checks_need_no_key(client, ollama):

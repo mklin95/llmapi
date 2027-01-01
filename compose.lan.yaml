@@ -1,0 +1,21 @@
+# Optional: let one client on the local network use the API over HTTPS.
+# Requires LAN_IP and BOT_IP in .env.
+# Usage: docker compose -f compose.yaml -f compose.lan.yaml up -d --wait
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      LAN_IP: ${LAN_IP:?set LAN_IP in .env}
+      BOT_IP: ${BOT_IP:?set BOT_IP in .env}
+    ports:
+      - "${LAN_IP:?set LAN_IP in .env}:8443:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # Holds the private CA. Deleting it creates a new CA.
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  caddy_data:

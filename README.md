@@ -4,7 +4,7 @@ A self-hosted, OpenAI-compatible chat API that serves a local Large Language Mod
 
 [![CI](https://github.com/mklin95/llmapi/actions/workflows/ci.yml/badge.svg)](https://github.com/mklin95/llmapi/actions/workflows/ci.yml)
 
-> **Status:** complete. All five milestones in the [roadmap](#roadmap) are finished. The service is intended for use on the local machine only.
+> **Status:** complete. All milestones in the [roadmap](#roadmap) are finished. By default the service is available on the local machine only; [M6](#m6-lan-access) opens it to a single client on the local network.
 
 ## Overview
 
@@ -16,6 +16,7 @@ The project is also a learning exercise in GPU container deployment, asynchronou
 
 - Chat completions, streaming (SSE) and non-streaming, using a subset of the OpenAI API
 - API key authentication with hashed keys
+- Optional HTTPS access for one client IP address on the local network
 - Bounded request queue that rejects excess load with a clear error
 - Liveness and readiness checks, structured JSON logs, and basic metrics
 - Deployment with Docker Compose, and CI that needs no GPU
@@ -72,7 +73,7 @@ Client (curl / OpenAI SDK / web)
 +-------------------------------------------------+
 ```
 
-Ollama has no built-in API key authentication and exposes model management endpoints, so its port is never published. The API binds to `127.0.0.1` by default.
+Ollama has no built-in API key authentication and exposes model management endpoints, so it is never reachable from the network. The API binds to `127.0.0.1`; [M6](#m6-lan-access) adds an optional HTTPS gateway in front of it.
 
 ## Technology
 
@@ -81,6 +82,7 @@ Ollama has no built-in API key authentication and exposes model management endpo
 | Language | Python 3.13, managed with `uv` |
 | Web framework | FastAPI, Pydantic v2 |
 | HTTP client | httpx |
+| HTTPS gateway (optional) | Caddy |
 | Inference engine | Ollama |
 | Default model | Gemma 4 E4B QAT (`gemma4:e4b-it-qat`), selected in [M1](#m1-inference-baseline) |
 | Testing and quality | pytest, respx, ruff, GitHub Actions |
@@ -97,7 +99,7 @@ Ollama has no built-in API key authentication and exposes model management endpo
 | `GET /readyz` | No | Check that Ollama is reachable and the model is downloaded |
 | `GET /metrics` | No | Report [metrics](#metrics) in the Prometheus text format |
 
-Requests to `/v1` need an API key; see [M4](#m4-protection) for how to create one.
+Requests to `/v1` need an API key; see [M4](#m4-protection) for how to create one. Send it as `Authorization: Bearer <key>` or, as in Azure OpenAI, `api-key: <key>`. If both are present, only `api-key` is checked.
 
 Example request:
 
@@ -117,6 +119,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 - [x] **[M3: Streaming](#m3-streaming).** SSE output, cancellation on client disconnect, and generation timeouts
 - [x] **[M4: Protection](#m4-protection).** API keys, concurrency and queue limits, and JSON logging
 - [x] **[M5: Deployment and operations](#m5-deployment-and-operations).** Multi-stage non-root image, CI, metrics, and a [troubleshooting guide](TROUBLESHOOTING.md)
+- [x] **[M6: LAN access](#m6-lan-access).** HTTPS gateway that admits one client IP address, and the `api-key` header
 
 ## M1: Inference baseline
 
@@ -429,8 +432,103 @@ Metrics contain no keys or message content. They are kept in memory and reset wh
 
 ### Restart behavior
 
-Both services use `restart: unless-stopped`, so Docker starts them again after a crash or reboot, provided that Docker itself starts at boot (`systemctl is-enabled docker`). Services stopped with `docker compose stop` stay stopped.
+All services use `restart: unless-stopped`, so Docker starts them again after a crash or reboot, provided that Docker itself starts at boot (`systemctl is-enabled docker`). Services stopped with `docker compose stop` stay stopped.
 
 ### Local use only
 
-The API is published on `127.0.0.1` without TLS. Before allowing access from a network, add a reverse proxy with HTTPS and a firewall rule, and do not forward `/metrics`, which needs no API key.
+The API is published on `127.0.0.1` without TLS. Do not publish it on another address; use the gateway in [M6](#m6-lan-access), which adds HTTPS and does not forward `/metrics`.
+
+## M6: LAN access
+
+**Goal:** let one application on another machine, such as a Discord bot, use the API without opening it to the rest of the network.
+
+```text
+Bot host --HTTPS + API key--> LAN_IP:8443 (Caddy) --> api --> ollama
+Other hosts ----------------> 403
+```
+
+A request must pass three checks: the source IP address, TLS, and the API key. The IP check does not replace the key, because addresses on a local network can be forged or shared.
+
+### Setup
+
+Both machines need fixed IP addresses, for example through DHCP reservations.
+
+1. Create a separate key for the bot, so that it can be revoked on its own:
+
+   ```bash
+   uv run python -m app.auth
+   ```
+
+2. Edit `.env`. Add the new hash after the existing one, separated by a comma, and set the addresses:
+
+   ```bash
+   API_KEY_HASHES=<existing hash>,<bot hash>
+   LAN_IP=<address of this machine>
+   BOT_IP=<address of the bot host>
+   COMPOSE_FILE=compose.yaml:compose.lan.yaml
+   ```
+
+3. Start the services and export the certificate of the private certificate authority (CA):
+
+   ```bash
+   docker compose up -d --build --wait
+   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt llmapi-ca.crt
+   ```
+
+4. Copy `llmapi-ca.crt` to the bot host and test from there. The certificate is public; the API key is the secret.
+
+   ```bash
+   curl --cacert llmapi-ca.crt https://<LAN_IP>:8443/v1/models -H "api-key: $LLM_API_KEY"
+   ```
+
+   In Windows PowerShell:
+
+   ```powershell
+   curl.exe --ssl-no-revoke --cacert llmapi-ca.crt https://<LAN_IP>:8443/v1/models -H "api-key: $env:LLM_API_KEY"
+   ```
+
+The same command must return 403 on any other machine.
+
+### Using it from a bot
+
+Pass the CA certificate to this client only. Setting `SSL_CERT_FILE` instead would replace the trusted certificates of the whole program and break its connection to Discord.
+
+```python
+import os
+import ssl
+
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+
+llm = AsyncOpenAI(
+    base_url="https://<LAN_IP>:8443/v1",
+    api_key=os.environ["LLM_API_KEY"],
+    http_client=DefaultAsyncHttpxClient(
+        verify=ssl.create_default_context(cafile="llmapi-ca.crt")
+    ),
+)
+
+
+async def ask(question: str) -> str:
+    reply = await llm.chat.completions.create(
+        model="chat-default",
+        messages=[{"role": "user", "content": question}],
+    )
+    return reply.choices[0].message.content
+```
+
+A Discord message is limited to 2,000 characters, so longer replies must be split. The bot should also handle status 429, which means that the queue is full.
+
+### Design
+
+- **Closed by default.** The gateway is a separate Compose file and does not start unless `LAN_IP` and `BOT_IP` are set.
+- **The IP check uses the address of the connection**, not headers such as `X-Forwarded-For`, which a client could forge.
+- **Only `/v1` is forwarded.** Metrics, health checks, and API docs stay on the local machine. Request bodies are limited to 1 MB.
+- **Keys stay out of the gateway log.** Caddy hides `Authorization` by default but not `api-key`, so the [`Caddyfile`](Caddyfile) removes both.
+
+### Limitations
+
+- Other machines can still see that port 8443 is open, although they only receive 403. Ports published by Docker bypass `ufw`, so a `ufw` rule does not hide it.
+- If the bot host shares its address with others through NAT, the IP check admits all of them, and only the key keeps them out.
+- Errors created by the gateway (`ip_not_allowed`, `not_found`, `gateway_error`) have no `request_id`.
+- The Azure URL format (`/openai/deployments/...`) and expiring tokens are not supported.
+- The private CA is stored in the `caddy_data` volume. If the volume is deleted, export the new certificate and copy it to the bot host again.

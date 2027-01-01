@@ -6,12 +6,13 @@ import secrets
 from typing import Annotated
 
 from fastapi import Depends
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from app.dependencies import SettingsDep
 from app.errors import APIError
 
 bearer = HTTPBearer(auto_error=False)
+api_key_header = APIKeyHeader(name="api-key", auto_error=False)
 
 
 def hash_key(key: str) -> str:
@@ -23,8 +24,13 @@ def hash_key(key: str) -> str:
 async def require_api_key(
     settings: SettingsDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    header_key: Annotated[str | None, Depends(api_key_header)],
 ) -> None:
-    digest = hash_key(credentials.credentials) if credentials else ""
+    """Accept a key as `api-key: <key>` (Azure) or `Authorization: Bearer <key>`."""
+    # If both are sent, only api-key counts, so a wrong one is never hidden.
+    if header_key is None and credentials:
+        header_key = credentials.credentials
+    digest = hash_key(header_key) if header_key else ""
     # Compare with every hash in constant time to avoid leaking timing details.
     matches = [hmac.compare_digest(digest, item) for item in settings.api_key_hashes]
     if not any(matches):

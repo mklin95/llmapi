@@ -1,0 +1,51 @@
+# HTTPS entry point for one client on the local network. Used by compose.lan.yaml.
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+
+	# Clients that connect to an IP address do not send a server name.
+	default_sni {$LAN_IP}
+
+	# Some log lines include request headers, for example when a client leaves
+	# during a reply. Caddy hides Authorization by default, but not api-key.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>Api-Key delete
+				request>headers>Authorization delete
+			}
+		}
+	}
+}
+
+https://{$LAN_IP}:8443 {
+	tls internal
+
+	# remote_ip is the address of the connection. It ignores headers such as
+	# X-Forwarded-For, which a client could forge.
+	@stranger not remote_ip {$BOT_IP}
+	handle @stranger {
+		header Content-Type application/json
+		respond `{"error":{"type":"permission_error","code":"ip_not_allowed","message":"This IP address is not allowed."}}` 403
+	}
+
+	handle /v1/* {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:8000
+	}
+
+	# Metrics, health checks, and API docs stay on the local machine.
+	handle {
+		header Content-Type application/json
+		respond `{"error":{"type":"invalid_request_error","code":"not_found","message":"Not Found"}}` 404
+	}
+
+	handle_errors {
+		header Content-Type application/json
+		respond `{"error":{"type":"api_error","code":"gateway_error","message":"The gateway could not process the request."}}`
+	}
+}
