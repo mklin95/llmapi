@@ -10,7 +10,7 @@ llmapi puts a FastAPI gateway in front of [Ollama](https://ollama.com). Ollama r
 - API keys, stored only as hashes
 - A bounded queue that rejects excess load with a clear error
 - Health checks, JSON logs, and Prometheus metrics
-- Optional HTTPS access for one machine on the local network
+- Optional HTTPS access for selected machines on the local network
 
 The project is complete and also serves as a learning exercise. RAG, user accounts, billing, multiple GPUs, fine-tuning, and image or audio input are out of scope.
 
@@ -144,7 +144,7 @@ for chunk in stream:
 - [x] **[M3: Streaming](#m3-streaming).** SSE output, cancellation, and timeouts
 - [x] **[M4: Protection](#m4-protection).** API keys, queueing, and logs
 - [x] **[M5: Deployment and operations](#m5-deployment-and-operations).** Small image, CI, metrics, and [troubleshooting](TROUBLESHOOTING.md)
-- [x] **[M6: LAN access](#m6-lan-access).** HTTPS gateway for one client IP address
+- [x] **[M6: LAN access](#m6-lan-access).** HTTPS gateway for selected client IP addresses
 
 ## M1: Inference baseline
 
@@ -251,7 +251,7 @@ docker compose logs api --no-log-prefix | grep req_...
 
 ## M6: LAN access
 
-An optional Caddy gateway lets one application on another machine, such as a Discord bot, use the API:
+An optional Caddy gateway lets selected machines use the API, for example to run a Discord bot:
 
 ```text
 Bot host --HTTPS + API key--> LAN_IP:8443 (Caddy) --> api --> ollama
@@ -260,7 +260,7 @@ Other hosts ----------------> 403
 
 ### Setup
 
-Both machines need fixed IP addresses, for example through DHCP reservations.
+All machines need fixed IP addresses, for example through DHCP reservations.
 
 1. Create a separate key for the bot with `uv run python -m app.auth`, and edit `.env`:
 
@@ -271,6 +271,8 @@ Both machines need fixed IP addresses, for example through DHCP reservations.
    COMPOSE_FILE=compose.yaml:compose.lan.yaml
    ```
 
+   To admit several hosts, such as one for development and one for production, separate the addresses in `BOT_IP` with **spaces** (`BOT_IP=192.0.2.10 192.0.2.11`), and create a key for each host.
+
    If the bot host has several network adapters, [find the right address](TROUBLESHOOTING.md#the-bot-cannot-connect) first.
 
 2. Start the services and export the certificate of the private certificate authority (CA). It is public; the API key is the secret.
@@ -280,7 +282,7 @@ Both machines need fixed IP addresses, for example through DHCP reservations.
    docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt llmapi-ca.crt
    ```
 
-3. Copy `llmapi-ca.crt` to the bot host and test from there. Any other machine must get status 403.
+3. Copy `llmapi-ca.crt` to the bot host and test from there. Any machine that is not in `BOT_IP` must get status 403.
 
    ```bash
    # Linux

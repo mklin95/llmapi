@@ -43,6 +43,7 @@ After changing `.env`, run `docker compose up -d --wait`. `docker compose restar
 | `required variable LAN_IP is missing a value` (or `BOT_IP`) | Set both in `.env`, or remove `COMPOSE_FILE` if you do not need [LAN access](README.md#m6-lan-access) |
 | `cannot assign requested address` | The address of this machine is not `LAN_IP`. Compare it with `ip -4 addr` |
 | `port is already allocated` or `address already in use` | Another program or container uses the port. Find it with `docker ps` or `sudo ss -ltnp` |
+| `caddy` keeps restarting, and its log mentions `invalid IP address` or `ParseAddr` | Separate the addresses in `BOT_IP` with spaces, not commas |
 | `dependency failed to start` | Read `docker compose logs --tail 50` |
 
 ## The API keeps restarting
@@ -146,7 +147,7 @@ curl.exe --ssl-no-revoke --cacert llmapi-ca.crt https://<LAN_IP>:8443/v1/models 
 | Result | Cause | Fix |
 |---|---|---|
 | `chat-default` is listed | The connection works | Check the base URL (`https://<LAN_IP>:8443/v1`), key, and CA file in the bot, then restart it |
-| 403 `ip_not_allowed` | The bot host does not connect from `BOT_IP` | [Find the right address](#find-the-address-of-the-bot-host) |
+| 403 `ip_not_allowed` | The bot host connects from an address that is not in `BOT_IP` | [Find the right address](#find-the-address-of-the-bot-host) |
 | 401 `invalid_api_key` | The key is wrong | See [Status 401](#status-401-invalid_api_key) |
 | 404 `not_found` | The path does not start with `/v1/` | Correct the base URL |
 | 502 `gateway_error` | The API is not running | See [Start here](#start-here) |
@@ -178,6 +179,6 @@ sudo tcpdump -ni any tcp port 8443
 
 | Addresses | Meaning |
 |---|---|
-| Both are the same | Set `BOT_IP` to this address and run `docker compose up -d --wait` |
+| Both are the same | Add this address to `BOT_IP`, separated from others by a space, and run `docker compose up -d --wait` |
 | They differ | A router translates addresses (NAT). Other hosts may share the address that the server sees, so do not use it without asking the network administrator |
 | `tcpdump` shows nothing | The connection does not reach the server; see "Timeout" above |

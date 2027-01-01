@@ -1,4 +1,4 @@
-# HTTPS entry point for one client on the local network. Used by compose.lan.yaml.
+# HTTPS entry point for selected clients on the local network. Used by compose.lan.yaml.
 {
 	admin off
 	auto_https disable_redirects
@@ -23,6 +23,7 @@
 https://{$LAN_IP}:8443 {
 	tls internal
 
+	# BOT_IP holds one or more addresses, separated by spaces.
 	# remote_ip is the address of the connection. It ignores headers such as
 	# X-Forwarded-For, which a client could forge.
 	@stranger not remote_ip {$BOT_IP}

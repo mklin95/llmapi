@@ -1,4 +1,4 @@
-# Optional: let one client on the local network use the API over HTTPS.
+# Optional: let selected clients on the local network use the API over HTTPS.
 # Requires LAN_IP and BOT_IP in .env.
 # Usage: docker compose -f compose.yaml -f compose.lan.yaml up -d --wait
 services:
