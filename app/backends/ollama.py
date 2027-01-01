@@ -13,6 +13,7 @@ from app.backends.base import (
     ChatChunk,
     ChatOptions,
     ChatUsage,
+    PromptTooLongError,
 )
 
 
@@ -64,6 +65,10 @@ class OllamaBackend:
         finished = False
         with _translate_errors(path):
             async with self._client.stream("POST", path, json=payload) as response:
+                if response.status_code == 400:
+                    await response.aread()
+                    if "context length" in response.text:
+                        raise PromptTooLongError(f"Prompt too long for {path}")
                 _check_status(response, path)
                 # Ollama sends NDJSON: one JSON object per line.
                 async for line in response.aiter_lines():

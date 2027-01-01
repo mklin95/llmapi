@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # --- Requests -----------------------------------------------------------------
 
@@ -12,6 +12,16 @@ class ChatMessage(BaseModel):
 
     role: Literal["system", "user", "assistant"]
     content: str
+
+    @field_validator("content")
+    @classmethod
+    def require_valid_unicode(cls, value: str) -> str:
+        # JSON can carry half of an emoji, which cannot be sent on as UTF-8.
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise ValueError("contains invalid Unicode") from None
+        return value
 
 
 class ChatCompletionRequest(BaseModel):

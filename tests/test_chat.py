@@ -91,6 +91,27 @@ def test_input_length_limit(client, ollama):
     assert_error(client.post(URL, json=body("字" * 6001)), 413, "input_too_long")
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_input_with_too_many_tokens(client, ollama, stream):
+    message = "the prompt is longer than the context length currently available"
+    ollama.post("/api/chat").respond(400, json={"error": message})
+
+    response = client.post(URL, json=body(stream=stream))
+
+    assert_error(response, 413, "input_too_long")
+
+
+def test_invalid_unicode(client):
+    # Half of an emoji, for example after a client cut a string in the middle.
+    content = json.dumps(body("\ud83d"))
+    headers = {"Content-Type": "application/json"}
+
+    response = client.post(URL, content=content, headers=headers)
+
+    assert_error(response, 422, "invalid_request")
+    assert "Unicode" in response.json()["error"]["message"]
+
+
 def test_invalid_request_does_not_echo_input(client):
     response = client.post(URL, json={"messages": "private text"})
 
@@ -107,12 +128,20 @@ def test_malformed_json(client):
     "reply",
     [
         httpx.Response(500, json={"error": "secret detail"}),
+        httpx.Response(400, json={"error": "bad option"}),
         httpx.Response(404, json={"error": "model not found"}),
         httpx.Response(200, text="not json"),
         httpx.Response(200, json={"done": True}),
         httpx.Response(200, json=[]),
     ],
-    ids=["http-500", "http-404", "not-json", "missing-fields", "not-an-object"],
+    ids=[
+        "http-500",
+        "http-400",
+        "http-404",
+        "not-json",
+        "missing-fields",
+        "not-an-object",
+    ],
 )
 def test_backend_error(client, ollama, reply):
     ollama.post("/api/chat").mock(return_value=reply)

@@ -15,6 +15,10 @@ class BackendUnavailableError(BackendError):
     """The backend cannot be reached."""
 
 
+class PromptTooLongError(BackendError):
+    """The input has more tokens than the context can hold."""
+
+
 class GenerationTimeoutError(BackendError):
     """The backend did not finish within the time limit."""
 

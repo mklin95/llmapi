@@ -58,4 +58,4 @@ jobs:
           test "$status" = 401
       - name: Show the container log
         if: failure()
-        run: docker logs api
+        run: docker logs api || true # It may not exist yet.

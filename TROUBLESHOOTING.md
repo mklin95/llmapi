@@ -124,7 +124,7 @@ curl --cacert llmapi-ca.crt https://<LAN_IP>:8443/v1/models -H "api-key: $LLM_AP
 
 | Result | Cause | Fix |
 |---|---|---|
-| 403 `ip_not_allowed` | The address of the bot host is not `BOT_IP` | Find the address of the bot host as shown below, and set `BOT_IP` to it |
+| 403 `ip_not_allowed` | The address of the bot host is not `BOT_IP` | Find the address that the bot host uses, as shown below, and set `BOT_IP` to it |
 | 401 `invalid_api_key` | The gateway admitted the host, but the key is wrong | See [401](#status-401-invalid_api_key) |
 | 502 `gateway_error` | The API is not running | See [Start here](#start-here) |
 | `unable to get local issuer certificate` | The CA certificate is missing or outdated | Export `llmapi-ca.crt` again and copy it to the bot host |

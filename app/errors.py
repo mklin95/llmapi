@@ -13,6 +13,7 @@ from app.backends.base import (
     BackendError,
     BackendUnavailableError,
     GenerationTimeoutError,
+    PromptTooLongError,
 )
 
 APP_DIR = str(Path(__file__).parent)
@@ -52,8 +53,11 @@ def error_body(
 
 
 def failure_body(record: dict[str, Any], exc: Exception) -> tuple[int, dict[str, Any]]:
-    """Describe a server-side failure. Details are logged, never sent to the client."""
+    """Describe a failed generation. Details are logged, never sent to the client."""
     match exc:
+        case PromptTooLongError():
+            status, code = 413, "input_too_long"
+            message = "The input has too many tokens for the model."
         case GenerationTimeoutError():
             status, code = 504, "generation_timeout"
             message = "The model did not finish in time."
