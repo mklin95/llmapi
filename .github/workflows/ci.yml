@@ -42,6 +42,7 @@ jobs:
           docker compose -f compose.yaml -f compose.dev.yaml config --quiet
           export LAN_IP=192.0.2.1 BOT_IP=192.0.2.2
           docker compose -f compose.yaml -f compose.lan.yaml config --quiet
+          docker volume create ollama # compose.yaml expects it to exist.
           docker compose -f compose.yaml -f compose.lan.yaml run --rm --no-deps \
             caddy caddy validate --config /etc/caddy/Caddyfile
       - run: docker build --tag llmapi:ci .
